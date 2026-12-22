@@ -1,0 +1,43 @@
+name: Verify NAYAMA FARM public website
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/verify-live.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check live Cloudflare page and assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          URL="https://nayamafarm.nayama-farm.workers.dev"
+          ok=0
+          for attempt in $(seq 1 12); do
+            if curl -fLsS --connect-timeout 10 --max-time 30 "$URL/" -o /tmp/nayama.html &&
+              grep -q 'Agriculture with' /tmp/nayama.html &&
+              grep -q 'sales@nayamafarms.com' /tmp/nayama.html &&
+              ! grep -Eiq 'Website demonstration|AI-generated|Concept website|noindex' /tmp/nayama.html; then
+              ok=1
+              break
+            fi
+            echo "Attempt $attempt: waiting for Cloudflare to serve the updated website."
+            sleep 10
+          done
+          if [ "$ok" -ne 1 ]; then
+            echo "The public URL still does not show the GitHub version. Check Cloudflare Workers Builds settings and deployment history."
+            exit 1
+          fi
+          for path in groundnut-fields-hero.webp growing-groundnut-plants.webp freshly-harvested-groundnuts.webp groundnut-field-landscape.webp; do
+            curl -fLsS --connect-timeout 10 --max-time 30 "$URL/assets/$path" -o /tmp/"$path"
+            test "$(wc -c < /tmp/"$path")" -gt 3000
+            file /tmp/"$path" | grep -qi webp
+          done
+          echo "PASS: New NAYAMA FARM page and all four images are publicly accessible."
