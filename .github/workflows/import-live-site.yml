@@ -1,0 +1,50 @@
+name: Import existing NAYAMA FARM website for version control
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/import-live-site.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download currently published site to isolated import branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE="https://nayamafarm.nayama-farm.workers.dev"
+          mkdir -p public/assets
+          curl -fLsS --retry 3 --connect-timeout 15 --max-time 90 "$BASE/" -o public/index.html
+          for name in groundnut-field-landscape.webp growing-groundnut-plants.webp freshly-harvested-groundnuts.webp groundnut-fields-hero.webp; do
+            curl -fLsS --retry 3 --connect-timeout 15 --max-time 90 "$BASE/assets/$name" -o "public/assets/$name"
+          done
+          curl -fLsS "$BASE/favicon.svg" -o public/favicon.svg || printf '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><text x="3" y="35" font-size="36">🌱</text></svg>' > public/favicon.svg
+          printf 'User-agent: *\nAllow: /\n' > public/robots.txt
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          page = Path("public/index.html").read_text(encoding="utf-8")
+          assert "NAYAMA FARM" in page, "Unexpected homepage contents."
+          assert "groundnut" in page.lower(), "Wrong website downloaded."
+          for p in Path("public/assets").glob("*.webp"):
+              assert p.read_bytes().startswith(b"RIFF"), f"Unexpected asset type: {p}"
+              assert p.stat().st_size > 3000, f"Asset too small: {p}"
+          assert len(list(Path("public/assets").glob("*.webp"))) == 4
+          print("Site downloaded and checked.")
+          PYTHON
+      - name: Commit imported source only to an isolated branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c site-import
+          git add public/
+          git commit -m "Import existing published NAYAMA FARM site as starting point"
+          git push origin site-import
